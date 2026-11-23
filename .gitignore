@@ -1,0 +1,19 @@
+# Banco de dados
+*.db
+*.sqlite
+*.sqlite3
+
+# Fotos e arquivos enviados
+/storage/*
+!/storage/.gitkeep
+
+# Configurações privadas
+.env
+.env.*
+!.env.example
+
+# Arquivos do macOS
+.DS_Store
+
+# Arquivos temporários
+*.log

@@ -1,0 +1,1 @@
+document.querySelectorAll('input[type=file][multiple]').forEach(input=>{input.addEventListener('change',()=>{if(input.files.length>8){alert('Selecione até 8 fotos.');input.value='';}});});
