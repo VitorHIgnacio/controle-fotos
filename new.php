@@ -1,1 +1,71 @@
-<?php require 'includes/bootstrap.php';require 'includes/layout.php';must_admin();$error='';$subs=$db->query("SELECT id,name FROM users WHERE role='subcontractor' ORDER BY name")->fetchAll(PDO::FETCH_ASSOC);if($_SERVER['REQUEST_METHOD']==='POST'){verify_csrf();$sub=(int)($_POST['subcontractor_id']??0);$location=trim($_POST['location']??'');$title=trim($_POST['title']??'');$report=trim($_POST['report']??'');$type=$_POST['type']??'';$valid=in_array($sub,array_column($subs,'id'),false);if(!$valid||!$location||!$title||!$report||!in_array($type,['client','inspection'],true))$error='Preencha todos os campos corretamente.';else{try{$s=$db->prepare('INSERT INTO requests(subcontractor_id,location,title,report,type) VALUES(?,?,?,?,?)');$s->execute([$sub,$location,$title,$report,$type]);$id=(int)$db->lastInsertId();save_photos($db,$id);flash('Solicitação cadastrada.');redirect('request.php?id='.$id);}catch(Throwable $e){$error=$e->getMessage();}}}top('Nova solicitação');?><div class="heading"><div><div class="eyebrow">ADMINISTRAÇÃO</div><h1>Nova solicitação</h1><p>Fotos de cliente são urgentes; checagens são normais.</p></div></div><section class="card pad form-wide"><?php if($error):?><div class="error"><?=h($error)?></div><?php endif;?><form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf" value="<?=csrf()?>"><div class="two"><label>Subcontrato responsável<select name="subcontractor_id" required><option value="">Selecione</option><?php foreach($subs as $s):?><option value="<?=$s['id']?>"><?=h($s['name'])?></option><?php endforeach;?></select></label><label>Categoria<select name="type" required><option value="client">Pedido do cliente (urgente)</option><option value="inspection">Foto de checagem (normal)</option></select></label></div><label>Nome do local (título)<input name="location" required placeholder="Ex.: Burtons Framingham"></label><label>Subtítulo / assunto<input name="title" required placeholder="Ex.: Detalhar piso do banheiro"></label><label>Relatório / descrição<textarea name="report" rows="6" required placeholder="Descreva o pedido, áreas e instruções..."></textarea></label><label>Fotos (opcional, até 8 imagens de 8 MB)<input type="file" name="photos[]" accept="image/jpeg,image/png,image/webp" multiple></label><button>Cadastrar solicitação</button></form></section><?php bottom(); ?>
+<?php require "includes/bootstrap.php";
+require "includes/layout.php";
+must_admin();
+$error = "";
+$subs = $db
+    ->query(
+        "SELECT id,name,email FROM users WHERE role='subcontractor' ORDER BY name",
+    )
+    ->fetchAll(PDO::FETCH_ASSOC);
+if ($_SERVER["REQUEST_METHOD"] === "POST") {
+    verify_csrf();
+    $sub = (int) ($_POST["subcontractor_id"] ?? 0);
+    $location = trim($_POST["location"] ?? "");
+    $title = trim($_POST["title"] ?? "");
+    $report = trim($_POST["report"] ?? "");
+    $type = $_POST["type"] ?? "";
+    $valid = in_array($sub, array_column($subs, "id"), false);
+    if (
+        !$valid ||
+        !$location ||
+        !$title ||
+        !$report ||
+        !in_array($type, ["client", "inspection"], true)
+    ) {
+        $error = "Preencha todos os campos corretamente.";
+    } else {
+        try {
+            $s = $db->prepare(
+                "INSERT INTO requests(subcontractor_id,location,title,report,type) VALUES(?,?,?,?,?)",
+            );
+            $s->execute([$sub, $location, $title, $report, $type]);
+            $id = (int) $db->lastInsertId();
+            save_photos($db, $id, "request");
+            $subcontractor = null;
+            foreach ($subs as $candidate) {
+                if ((int) $candidate["id"] === $sub) {
+                    $subcontractor = $candidate;
+                    break;
+                }
+            }
+            $mailSent = $subcontractor
+                ? send_request_notification(
+                    $subcontractor["email"],
+                    $subcontractor["name"],
+                    $location,
+                    $title,
+                    $id,
+                )
+                : false;
+            flash(
+                $mailSent
+                    ? "Solicitação cadastrada e entregue ao servidor de e-mail."
+                    : "Solicitação cadastrada, mas o aviso não foi enviado. Verifique a configuração SMTP e os logs do PHP.",
+            );
+            redirect("request.php?id=" . $id);
+        } catch (Throwable $e) {
+            $error = $e->getMessage();
+        }
+    }
+}
+top("Nova solicitação");
+?><div class="heading"><div><div class="eyebrow">ADMINISTRAÇÃO</div><h1>Nova solicitação</h1><p>Fotos de cliente são urgentes; checagens são normais.</p></div></div><section class="card pad form-wide"><?php if (
+    $error
+): ?><div class="error"><?= h(
+    $error,
+) ?></div><?php endif; ?><form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf" value="<?= csrf() ?>"><div class="two"><label>Subcontrato responsável<select name="subcontractor_id" required><option value="">Selecione</option><?php foreach (
+    $subs
+    as $s
+): ?><option value="<?= $s["id"] ?>"><?= h(
+    $s["name"],
+) ?></option><?php endforeach; ?></select></label><label>Categoria<select name="type" required><option value="client">Pedido do cliente (urgente)</option><option value="inspection">Foto de checagem (normal)</option></select></label></div><label>Nome do local (título)<input name="location" required placeholder="Ex.: Burtons Framingham"></label><label>Subtítulo / assunto<input name="title" required placeholder="Ex.: Detalhar piso do banheiro"></label><label>Relatório / descrição<textarea name="report" rows="6" required placeholder="Cole ou escreva a solicitação. Parágrafos e listas serão preservados."></textarea></label><small class="format-hint">Formatação WhatsApp: *negrito*, _itálico_, ~tachado~, linhas começando com • ou - e citações começando com &gt;.</small><label>Fotos de referência (até 20; o subcontrato também poderá visualizar)<input type="file" name="photos[]" accept="image/jpeg,image/png,image/webp" multiple></label><button>Cadastrar solicitação</button></form></section><?php bottom(); ?>
