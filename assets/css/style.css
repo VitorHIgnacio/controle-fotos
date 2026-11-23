@@ -531,12 +531,13 @@ a:focus-visible {
   color: #64767c;
 }
 .review-action-buttons {
-  display: flex;
-  align-items: flex-end;
+  display: grid;
+  grid-template-columns: minmax(150px, 0.75fr) minmax(240px, 1.25fr);
+  align-items: start;
   gap: 20px;
 }
 .review-action-buttons form {
-  min-width: 180px;
+  min-width: 0;
 }
 .review-action-buttons label {
   margin-bottom: 10px;
@@ -702,10 +703,6 @@ footer {
   .review-action-buttons {
     width: 100%;
   }
-  .review-action-buttons form {
-    flex: 1;
-    min-width: 0;
-  }
   .review-action-buttons textarea {
     min-width: 0;
   }
@@ -762,6 +759,10 @@ footer {
   .review-action-buttons {
     align-items: stretch;
     flex-direction: column;
+  }
+  .review-action-buttons {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
   }
   .review-action-buttons form,
   .review-action-buttons textarea {
