@@ -15,10 +15,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             http_response_code(403);
             exit("Apenas o administrador pode revisar solicitações.");
         }
-        if (
-            $action === "complete" &&
-            user()["role"] !== "subcontractor"
-        ) {
+        if ($action === "complete" && user()["role"] !== "subcontractor") {
             http_response_code(403);
             exit(
                 "Somente o subcontrato responsável pode enviar fotos de execução."
@@ -96,7 +93,20 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             $s = $db->prepare(
                 "UPDATE requests SET status='done',completion_note=?,completed_at=datetime('now'),review_status='pending',review_note=NULL,approved_at=NULL,approved_by_name=NULL,rejected_by_name=NULL WHERE id=?",
             );
-            $s->execute([$note, $id]);
+            $db->beginTransaction();
+            try {
+                $s->execute([$note, $id]);
+                record_request_activity($db, $r, "completed", user()["name"]);
+                $db->commit();
+            } catch (Throwable $exception) {
+                if ($db->inTransaction()) {
+                    $db->rollBack();
+                }
+                throw $exception;
+            }
+            $db->prepare(
+                "DELETE FROM request_alert_deliveries WHERE request_id=?",
+            )->execute([$id]);
             foreach (get_admins($db) as $admin) {
                 send_review_notification(
                     $admin["email"],
@@ -121,6 +131,9 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 "UPDATE requests SET status='pending',completed_at=NULL,completion_note=NULL,review_status='pending',review_note=NULL,approved_at=NULL,approved_by_name=NULL,rejected_by_name=NULL WHERE id=?",
             );
             $s->execute([$id]);
+            $db->prepare(
+                "DELETE FROM request_alert_deliveries WHERE request_id=?",
+            )->execute([$id]);
             flash("Solicitação reaberta.");
             redirect("request.php?id=" . $id);
         }
@@ -133,7 +146,17 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 "UPDATE requests SET review_status='approved',review_note=NULL,approved_at=datetime('now'),approved_by_name=?,rejected_by_name=NULL WHERE id=?",
             );
             $adminName = user()["name"];
-            $s->execute([$adminName, $id]);
+            $db->beginTransaction();
+            try {
+                $s->execute([$adminName, $id]);
+                record_request_activity($db, $r, "approved", $adminName);
+                $db->commit();
+            } catch (Throwable $exception) {
+                if ($db->inTransaction()) {
+                    $db->rollBack();
+                }
+                throw $exception;
+            }
             send_review_notification(
                 $r["subcontractor_email"],
                 $r["subcontractor"],
@@ -143,9 +166,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 "approved",
                 "Aprovado por " . $adminName,
             );
-            flash(
-                "Solicitação aprovada. Ela será removida automaticamente após 7 dias.",
-            );
+            flash("Solicitação aprovada. Ela ficará disponível no histórico.");
             redirect("request.php?id=" . $id);
         }
         if (
@@ -161,7 +182,20 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 "UPDATE requests SET status='pending',completed_at=NULL,completion_note=NULL,review_status='rejected',review_note=?,approved_at=NULL,approved_by_name=NULL,rejected_by_name=? WHERE id=?",
             );
             $adminName = user()["name"];
-            $s->execute([$note, $adminName, $id]);
+            $db->beginTransaction();
+            try {
+                $s->execute([$note, $adminName, $id]);
+                record_request_activity($db, $r, "rejected", $adminName);
+                $db->commit();
+            } catch (Throwable $exception) {
+                if ($db->inTransaction()) {
+                    $db->rollBack();
+                }
+                throw $exception;
+            }
+            $db->prepare(
+                "DELETE FROM request_alert_deliveries WHERE request_id=?",
+            )->execute([$id]);
             send_review_notification(
                 $r["subcontractor_email"],
                 $r["subcontractor"],
@@ -237,34 +271,74 @@ top("Solicitação");
   </div>
   <div class="row">
     <span class="badge <?= $reviewClass ?>"><?= $reviewLabel ?></span>
-    <span class="badge <?= $reviewStatus === "rejected" || $r["type"] === "client" ? "urgent" : "normal" ?>">
-      <?= $reviewStatus === "rejected" ? "⚠ Corrigir com urgência" : ($r["type"] === "client" ? "⚠ Urgente · Cliente" : "Normal · Checagem") ?>
+    <span class="badge <?= $reviewStatus === "rejected" ||
+    $r["type"] === "client"
+        ? "urgent"
+        : "normal" ?>">
+      <?= $reviewStatus === "rejected"
+          ? "⚠ Corrigir com urgência"
+          : ($r["type"] === "client"
+              ? "⚠ Urgente · Cliente"
+              : "Normal · Checagem") ?>
     </span>
+    <?php if (user()["role"] === "admin"): ?>
+      <a class="button secondary" href="edit-request.php?id=<?= $id ?>">Editar solicitação</a>
+    <?php endif; ?>
   </div>
 </div>
 <?php if ($error): ?><div class="error"><?= h($error) ?></div><?php endif; ?>
+<?php if ($reviewStatus === "rejected"): ?>
+  <div class="error request-rejection-alert" role="alert">
+    <strong>⚠ Solicitação reprovada — correção necessária</strong>
+    <p><?= format_message_text($r["review_note"]) ?></p>
+  </div>
+<?php endif; ?>
 
 <div class="columns">
   <section class="card pad">
     <h2>Relatório</h2>
     <div class="report"><?= format_message_text($r["report"]) ?></div>
     <div class="details">
-      <div><span>Subcontrato</span><strong><?= h($r["subcontractor"]) ?></strong></div>
-      <div><span>Criada em</span><strong><?= h($r["created_at"]) ?></strong></div>
-      <?php if ($r["completed_at"]): ?><div><span>Concluída em</span><strong><?= h($r["completed_at"]) ?></strong></div><?php endif; ?>
-      <?php if ($r["approved_at"]): ?><div><span>Aprovada em</span><strong><?= h($r["approved_at"]) ?></strong></div><?php endif; ?>
-      <?php if ($r["approved_by_name"]): ?><div><span>Aprovada por</span><strong><?= h($r["approved_by_name"]) ?></strong></div><?php endif; ?>
-      <?php if ($r["rejected_by_name"]): ?><div><span>Reprovada por</span><strong><?= h($r["rejected_by_name"]) ?></strong></div><?php endif; ?>
+      <div><span>Subcontrato</span><strong><?= h(
+          $r["subcontractor"],
+      ) ?></strong></div>
+      <div><span>Criada em</span><strong><?= h(
+          $r["created_at"],
+      ) ?></strong></div>
+      <?php if (
+          $r["completed_at"]
+      ): ?><div><span>Concluída em</span><strong><?= h(
+    $r["completed_at"],
+) ?></strong></div><?php endif; ?>
+      <?php if (
+          $r["approved_at"]
+      ): ?><div><span>Aprovada em</span><strong><?= h(
+    $r["approved_at"],
+) ?></strong></div><?php endif; ?>
+      <?php if (
+          $r["approved_by_name"]
+      ): ?><div><span>Aprovada por</span><strong><?= h(
+    $r["approved_by_name"],
+) ?></strong></div><?php endif; ?>
+      <?php if (
+          $r["rejected_by_name"]
+      ): ?><div><span>Reprovada por</span><strong><?= h(
+    $r["rejected_by_name"],
+) ?></strong></div><?php endif; ?>
     </div>
 
     <?php if ($r["status"] === "done"): ?>
       <div class="success">
-        <strong><?= $reviewStatus === "approved" ? "✓ Solicitação aprovada" : "✓ Concluída - aguardando aprovação" ?></strong>
-        <div class="formatted-copy"><?= format_message_text($r["completion_note"]) ?></div>
+        <strong><?= $reviewStatus === "approved"
+            ? "✓ Solicitação aprovada"
+            : "✓ Concluída - aguardando aprovação" ?></strong>
+        <div class="formatted-copy"><?= format_message_text(
+            $r["completion_note"],
+        ) ?></div>
         <?php if ($reviewStatus === "approved"): ?>
-          <small>Esta solicitação será removida automaticamente 7 dias após a aprovação.</small>
+          <small>Esta solicitação e seus anexos ficam disponíveis no histórico.</small>
         <?php else: ?>
-          <small>As fotos serão mantidas. A solicitação e todos os anexos só serão removidos 7 dias após a aprovação.</small>
+          <small>Esta solicitação e seus anexos ficam disponíveis no histórico após a aprovação.</small>
         <?php endif; ?>
       </div>
     <?php endif; ?>
@@ -274,19 +348,14 @@ top("Solicitação");
         $r["status"] === "pending" &&
         $reviewStatus !== "approved"
     ): ?>
-      <?php if ($reviewStatus === "rejected"): ?>
-        <div class="error">
-          <strong>Solicitação reprovada</strong>
-          <p><?= format_message_text($r["review_note"]) ?></p>
-        </div>
-      <?php endif; ?>
       <h2>Marcar como concluída</h2>
       <form method="post" enctype="multipart/form-data">
         <input type="hidden" name="csrf" value="<?= csrf() ?>">
         <input type="hidden" name="action" value="complete">
         <label>Descrição do que foi feito<textarea name="completion_note" rows="4" required placeholder="Ex.: Piso esfregado, fotos de confirmação anexadas..."></textarea></label>
         <small class="format-hint">Você pode colar mensagens com parágrafos, listas, *negrito*, _itálico_ e ~tachado~.</small>
-        <label>Fotos do depois (obrigatórias; até 20 por envio)<input type="file" name="photos[]" accept="image/jpeg,image/png,image/webp" multiple required></label>
+        <label>Fotos do depois (obrigatórias)<input type="file" name="photos[]" accept="image/jpeg,image/png,image/webp" multiple required></label>
+        <small class="format-hint">Você pode selecionar mais fotos depois; elas serão adicionadas à lista. Use × na miniatura para remover antes de concluir.</small>
         <button>✓ Concluir solicitação</button>
       </form>
     <?php endif; ?>
@@ -307,9 +376,11 @@ top("Solicitação");
       <div class="eyebrow">REVISÃO DO ADMINISTRADOR</div>
       <h2>Aprovar ou reprovar esta solicitação</h2>
         <?php if ($r["status"] !== "done" && $reviewStatus !== "approved"): ?>
-          <p>Você pode aprovar ou reprovar esta solicitação. A aprovação encerra o trabalho e ela será removida após 7 dias.</p>
+          <p>Você pode aprovar ou reprovar esta solicitação. Após a aprovação, ela ficará disponível no histórico.</p>
       <?php elseif ($reviewStatus === "approved"): ?>
-        <p>Aprovada por <?= h($r["approved_by_name"] ?: user()["name"]) ?>. A solicitação será removida após 7 dias.</p>
+        <p>Aprovada por <?= h(
+            $r["approved_by_name"] ?: user()["name"],
+        ) ?>. Ela permanece disponível no histórico.</p>
       <?php else: ?>
         <p>Revise a descrição e as fotos do depois antes de decidir.</p>
       <?php endif; ?>
@@ -321,19 +392,16 @@ top("Solicitação");
         <button class="secondary">Reabrir solicitação</button>
       </form>
     <?php else: ?>
-      <div class="review-action-buttons">
-        <form method="post" onsubmit="return confirm('Aprovar esta solicitação? Ela será removida automaticamente após 7 dias.');">
-          <input type="hidden" name="csrf" value="<?= csrf() ?>">
-          <input type="hidden" name="action" value="approve">
-          <button>✓ Aprovar solicitação</button>
-        </form>
-        <form method="post">
-          <input type="hidden" name="csrf" value="<?= csrf() ?>">
-          <input type="hidden" name="action" value="reject">
-          <label>Motivo da reprovação<textarea name="review_note" rows="3" required></textarea></label>
-          <button class="danger">✕ Reprovar solicitação</button>
-        </form>
+    <form method="post" class="review-action-buttons">
+      <input type="hidden" name="csrf" value="<?= csrf() ?>">
+      <label>Motivo da reprovação
+        <textarea name="review_note" rows="3" required></textarea>
+      </label>
+      <div class="review-decision-buttons">
+        <button type="submit" name="action" value="approve" onclick="return confirm('Aprovar esta solicitação? Ela ficará disponível no histórico.');">✓ Aprovar solicitação</button>
+        <button class="danger" type="submit" name="action" value="reject">✕ Reprovar solicitação</button>
       </div>
+    </form>
     <?php endif; ?>
   </section>
 <?php endif; ?>
@@ -352,13 +420,19 @@ top("Solicitação");
     <span><?= count($messages) ?> mensagens</span>
   </div>
   <div class="chat-messages">
-    <?php if (!$messages): ?><p class="chat-empty">Ainda não há mensagens. Use o chat para conversar sobre esta solicitação.</p><?php endif; ?>
+    <?php if (
+        !$messages
+    ): ?><p class="chat-empty">Ainda não há mensagens. Use o chat para conversar sobre esta solicitação.</p><?php endif; ?>
     <?php foreach ($messages as $message): ?>
       <?php $isMine = (int) $message["user_id"] === (int) user()["id"]; ?>
       <article class="chat-message <?= $isMine ? "mine" : "theirs" ?>">
-        <div class="chat-avatar" aria-hidden="true"><?= h(user_initials($message["sender_name"])) ?></div>
+        <div class="chat-avatar" aria-hidden="true"><?= h(
+            user_initials($message["sender_name"]),
+        ) ?></div>
         <div class="chat-bubble">
-          <div class="chat-meta"><strong><?= h($message["sender_name"]) ?></strong><time><?= h($message["created_at"]) ?></time></div>
+          <div class="chat-meta"><strong><?= h(
+              $message["sender_name"],
+          ) ?></strong><time><?= h($message["created_at"]) ?></time></div>
           <p><?= format_message_text($message["body"]) ?></p>
         </div>
       </article>

@@ -10,6 +10,44 @@ session_set_cookie_params([
 session_start();
 const ROOT = __DIR__ . "/..";
 const DB_FILE = ROOT . "/storage/app.sqlite";
+$localConfigFile = dirname(ROOT) . "/appcheck-config.php";
+if (is_file($localConfigFile)) {
+    $documentRoot = realpath($_SERVER["DOCUMENT_ROOT"] ?? "");
+    $configPath = realpath($localConfigFile);
+    if (
+        $documentRoot !== false &&
+        $configPath !== false &&
+        ($configPath === $documentRoot ||
+            str_starts_with($configPath, $documentRoot . DIRECTORY_SEPARATOR))
+    ) {
+        throw new RuntimeException(
+            "Mova appcheck-config.php para fora da pasta pública do site.",
+        );
+    }
+    $localConfig = require $localConfigFile;
+    if (!is_array($localConfig)) {
+        throw new RuntimeException("A configuração local do AppCheck é inválida.");
+    }
+    foreach (
+        [
+            "SMTP_HOST",
+            "SMTP_PORT",
+            "SMTP_ENCRYPTION",
+            "SMTP_USERNAME",
+            "SMTP_PASSWORD",
+            "NOTIFY_EMAIL_FROM",
+            "APP_BASE_URL",
+        ] as $configKey
+    ) {
+        if (
+            getenv($configKey) === false &&
+            isset($localConfig[$configKey]) &&
+            is_string($localConfig[$configKey])
+        ) {
+            putenv($configKey . "=" . $localConfig[$configKey]);
+        }
+    }
+}
 if (!is_dir(ROOT . "/storage/uploads")) {
     mkdir(ROOT . "/storage/uploads", 0750, true);
 }
@@ -19,13 +57,42 @@ $db->exec("PRAGMA foreign_keys = ON");
 $db->exec(
     'CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE, password TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ("admin","subcontractor")), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)',
 );
+$userColumns = $db->query("PRAGMA table_info(users)")
+    ->fetchAll(PDO::FETCH_ASSOC);
+$userColumnNames = array_column($userColumns, "name");
+if (!in_array("session_version", $userColumnNames, true)) {
+    $db->exec(
+        "ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0",
+    );
+}
 $db->exec(
     "CREATE TABLE IF NOT EXISTS remember_tokens (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, token_hash TEXT NOT NULL UNIQUE, expires_at TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
 );
+$db->exec(
+    "CREATE TABLE IF NOT EXISTS password_resets (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, code_hash TEXT NOT NULL, expires_at TEXT NOT NULL, requested_at TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0)",
+);
+$db->exec(
+    "CREATE TABLE IF NOT EXISTS password_reset_limits (ip_hash TEXT PRIMARY KEY, window_started_at TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0)",
+);
+if (!empty($_SESSION["user"])) {
+    $sessionVersionQuery = $db->prepare(
+        "SELECT session_version FROM users WHERE id=?",
+    );
+    $sessionVersionQuery->execute([$_SESSION["user"]["id"]]);
+    $sessionVersion = $sessionVersionQuery->fetchColumn();
+    if (
+        $sessionVersion === false ||
+        (int) $sessionVersion !==
+            (int) ($_SESSION["user"]["session_version"] ?? 0)
+    ) {
+        unset($_SESSION["user"]);
+        session_regenerate_id(true);
+    }
+}
 $rememberToken = $_COOKIE["app_remember"] ?? "";
 if (!user() && preg_match('/\A[a-f0-9]{64}\z/D', $rememberToken)) {
     $remember = $db->prepare(
-        "SELECT u.id,u.name,u.role FROM remember_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=? AND t.expires_at>datetime('now')",
+        "SELECT u.id,u.name,u.role,u.session_version FROM remember_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=? AND t.expires_at>datetime('now')",
     );
     $remember->execute([hash("sha256", $rememberToken)]);
     $rememberedUser = $remember->fetch(PDO::FETCH_ASSOC);
@@ -35,6 +102,7 @@ if (!user() && preg_match('/\A[a-f0-9]{64}\z/D', $rememberToken)) {
             "id" => $rememberedUser["id"],
             "name" => $rememberedUser["name"],
             "role" => $rememberedUser["role"],
+            "session_version" => $rememberedUser["session_version"],
         ];
     }
 }
@@ -63,6 +131,28 @@ if (!in_array("rejected_by_name", $requestColumnNames, true)) {
 }
 $db->exec(
     "UPDATE requests SET review_status='pending' WHERE status='done' AND review_status='pending'",
+);
+$requestActivityExists = (bool) $db
+    ->query(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_activity'",
+    )
+    ->fetchColumn();
+$db->exec(
+    "CREATE TABLE IF NOT EXISTS request_activity (event_key TEXT PRIMARY KEY, request_id INTEGER NOT NULL, subcontractor_id INTEGER NOT NULL, subcontractor_name TEXT NOT NULL, actor_name TEXT NOT NULL, event_type TEXT NOT NULL CHECK(event_type IN ('completed','approved','rejected')), occurred_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+);
+$db->exec(
+    "CREATE INDEX IF NOT EXISTS idx_request_activity_month ON request_activity(occurred_at,subcontractor_id)",
+);
+if (!$requestActivityExists) {
+    $db->exec(
+        "INSERT OR IGNORE INTO request_activity(event_key,request_id,subcontractor_id,subcontractor_name,actor_name,event_type,occurred_at) SELECT 'legacy-completed-' || r.id,r.id,r.subcontractor_id,u.name,u.name,'completed',r.completed_at FROM requests r JOIN users u ON u.id=r.subcontractor_id WHERE r.status='done' AND r.completed_at IS NOT NULL",
+    );
+    $db->exec(
+        "INSERT OR IGNORE INTO request_activity(event_key,request_id,subcontractor_id,subcontractor_name,actor_name,event_type,occurred_at) SELECT 'legacy-approved-' || r.id,r.id,r.subcontractor_id,u.name,COALESCE(r.approved_by_name,'Administrador'),'approved',r.approved_at FROM requests r JOIN users u ON u.id=r.subcontractor_id WHERE r.review_status='approved' AND r.approved_at IS NOT NULL",
+    );
+}
+$db->exec(
+    "CREATE TABLE IF NOT EXISTS request_alert_deliveries (request_id INTEGER NOT NULL REFERENCES requests(id) ON DELETE CASCADE, alert_type TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, sent_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(request_id,alert_type,user_id))",
 );
 $db->exec(
     "CREATE TABLE IF NOT EXISTS photos (id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER NOT NULL REFERENCES requests(id) ON DELETE CASCADE, stored_name TEXT NOT NULL, thumbnail_name TEXT, original_name TEXT NOT NULL, mime TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'legacy', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
@@ -189,6 +279,27 @@ function can_access(array $r): bool
     return user()["role"] === "admin" ||
         (int) $r["subcontractor_id"] === (int) user()["id"];
 }
+function record_request_activity(
+    PDO $db,
+    array $request,
+    string $eventType,
+    string $actorName,
+): void {
+    if (!in_array($eventType, ["completed", "approved", "rejected"], true)) {
+        throw new InvalidArgumentException("Tipo de atividade inválido.");
+    }
+    $record = $db->prepare(
+        "INSERT INTO request_activity(event_key,request_id,subcontractor_id,subcontractor_name,actor_name,event_type) VALUES(?,?,?,?,?,?)",
+    );
+    $record->execute([
+        bin2hex(random_bytes(16)),
+        (int) $request["id"],
+        (int) $request["subcontractor_id"],
+        (string) $request["subcontractor"],
+        $actorName,
+        $eventType,
+    ]);
+}
 function remember_cookie_options(int $expires): array
 {
     return [
@@ -300,7 +411,12 @@ function smtp_command($socket, string $command, array $expected): string
     smtp_write_all($socket, $command . "\r\n");
     return smtp_expect($socket, $expected);
 }
-function send_application_email(string $to, string $subject, string $body): bool
+function send_application_email(
+    string $to,
+    string $subject,
+    string $body,
+    ?string $htmlBody = null,
+): bool
 {
     $host = trim(getenv("SMTP_HOST") ?: "");
     $port = (int) (getenv("SMTP_PORT") ?: 587);
@@ -379,10 +495,28 @@ function send_application_email(string $to, string $subject, string $body): bool
             "To: <" . $to . ">\r\n" .
             "Subject: " . $encodedSubject . "\r\n" .
             "Message-ID: <" . $messageId . ">\r\n" .
-            "MIME-Version: 1.0\r\n" .
-            "Content-Type: text/plain; charset=UTF-8\r\n" .
-            "Content-Transfer-Encoding: base64\r\n\r\n" .
-            rtrim(chunk_split(base64_encode($body), 76, "\r\n"));
+            "MIME-Version: 1.0\r\n";
+        if ($htmlBody !== null) {
+            $boundary = "appcheck_" . bin2hex(random_bytes(16));
+            $message .=
+                'Content-Type: multipart/alternative; boundary="' .
+                $boundary .
+                "\"\r\n\r\n" .
+                "--" . $boundary . "\r\n" .
+                "Content-Type: text/plain; charset=UTF-8\r\n" .
+                "Content-Transfer-Encoding: base64\r\n\r\n" .
+                rtrim(chunk_split(base64_encode($body), 76, "\r\n")) .
+                "\r\n--" . $boundary . "\r\n" .
+                "Content-Type: text/html; charset=UTF-8\r\n" .
+                "Content-Transfer-Encoding: base64\r\n\r\n" .
+                rtrim(chunk_split(base64_encode($htmlBody), 76, "\r\n")) .
+                "\r\n--" . $boundary . "--";
+        } else {
+            $message .=
+                "Content-Type: text/plain; charset=UTF-8\r\n" .
+                "Content-Transfer-Encoding: base64\r\n\r\n" .
+                rtrim(chunk_split(base64_encode($body), 76, "\r\n"));
+        }
         $message = preg_replace('/(?m)^\./', '..', $message) ?? $message;
         $message = str_replace("\n", "\r\n", $message);
         smtp_write_all($socket, $message . "\r\n.\r\n");
@@ -410,17 +544,82 @@ function application_base_url(): string
         : "http";
     return $host ? $scheme . "://" . $host : "";
 }
-function send_request_notification(string $to, string $name, string $location, string $title, int $requestId): bool
+function send_request_notification(
+    string $to,
+    string $name,
+    string $location,
+    string $title,
+    string $report,
+    string $type,
+    string $creatorName,
+    int $requestId,
+): bool
 {
-    $requestUrl = application_base_url() . "/request.php?id=" . $requestId;
+    $baseUrl = application_base_url();
+    $requestUrl = $baseUrl
+        ? $baseUrl . "/request.php?id=" . $requestId
+        : "";
+    $category = $type === "client"
+        ? "Pedido do cliente — urgente"
+        : "Foto de checagem — normal";
     $subject = "Nova solicitação: " . $location;
     $body =
         "Olá, " . $name . ".\n\n" .
-        "Uma nova solicitação foi cadastrada para você:\n" .
+        "Você tem uma nova solicitação atribuída" .
+        ($creatorName ? " por " . $creatorName : "") .
+        ":\n\n" .
         "Local: " . $location . "\n" .
         "Assunto: " . $title . "\n\n" .
-        "Acesse o sistema para visualizar: " . $requestUrl . "\n";
-    return send_application_email($to, $subject, $body);
+        "Categoria: " . $category . "\n\n" .
+        "Descrição:\n" . $report . "\n\n" .
+        ($requestUrl ? "Ver solicitação: " . $requestUrl . "\n" : "");
+
+    $escape = static fn(string $value): string => htmlspecialchars(
+        $value,
+        ENT_QUOTES | ENT_SUBSTITUTE,
+        "UTF-8",
+    );
+    $htmlBody =
+        '<!doctype html><html lang="pt-BR"><head><meta charset="UTF-8">' .
+        '<meta name="viewport" content="width=device-width,initial-scale=1">' .
+        "<title>" . $escape($subject) . "</title></head>" .
+        '<body style="margin:0;padding:24px 12px;background:#f3f5f9;font-family:Arial,Helvetica,sans-serif;color:#1f2937">' .
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:620px;margin:0 auto;background:#fff;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden">' .
+        '<tr><td style="padding:24px 32px;background:#173b67;color:#fff;font-size:18px;font-weight:700">AppCheck</td></tr>' .
+        '<tr><td style="padding:32px">' .
+        '<p style="margin:0 0 8px;color:#667085;font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase">Nova solicitação</p>' .
+        '<h1 style="margin:0 0 12px;font-size:25px;line-height:1.3;color:#172b4d">Você tem um novo trabalho</h1>' .
+        '<p style="margin:0 0 24px;font-size:15px;line-height:1.6">Olá, ' .
+        $escape($name) .
+        '. Uma nova solicitação foi atribuída a você' .
+        ($creatorName ? " por " . $escape($creatorName) : "") .
+        '.</p>' .
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse">' .
+        '<tr><td style="padding:12px 0;border-top:1px solid #e5e7eb;color:#667085;font-size:13px;width:110px">Local</td><td style="padding:12px 0;border-top:1px solid #e5e7eb;font-size:15px;font-weight:700">' .
+        $escape($location) .
+        "</td></tr>" .
+        '<tr><td style="padding:12px 0;border-top:1px solid #e5e7eb;color:#667085;font-size:13px">Assunto</td><td style="padding:12px 0;border-top:1px solid #e5e7eb;font-size:15px;font-weight:700">' .
+        $escape($title) .
+        "</td></tr>" .
+        '<tr><td style="padding:12px 0;border-top:1px solid #e5e7eb;color:#667085;font-size:13px">Categoria</td><td style="padding:12px 0;border-top:1px solid #e5e7eb"><span style="display:inline-block;padding:6px 10px;border-radius:20px;background:' .
+        ($type === "client" ? "#fff0ed;color:#b42318" : "#eef4ff;color:#175cd3") .
+        ';font-size:12px;font-weight:700">' .
+        $escape($category) .
+        "</span></td></tr>" .
+        "</table>" .
+        '<div style="margin-top:24px;padding:18px 20px;background:#f8fafc;border:1px solid #e5e7eb;border-radius:8px">' .
+        '<h2 style="margin:0 0 10px;font-size:15px;color:#344054">Descrição</h2>' .
+        '<div style="font-size:14px;line-height:1.7;white-space:normal">' .
+        nl2br($escape($report), false) .
+        "</div></div>" .
+        ($requestUrl
+            ? '<p style="margin:28px 0 0;text-align:center"><a href="' .
+                $escape($requestUrl) .
+                '" style="display:inline-block;padding:13px 22px;background:#1769aa;border-radius:7px;color:#fff;text-decoration:none;font-size:14px;font-weight:700">Abrir solicitação</a></p>'
+            : "") .
+        '<p style="margin:26px 0 0;color:#667085;font-size:12px;line-height:1.6">Esta é uma notificação automática do AppCheck. Acesse sua conta para acompanhar a solicitação.</p>' .
+        "</td></tr></table></body></html>";
+    return send_application_email($to, $subject, $body, $htmlBody);
 }
 function send_review_notification(
     string $to,
@@ -519,9 +718,6 @@ function save_photos(PDO $db, int $id, string $category): void
         return;
     }
     $names = $_FILES["photos"]["name"];
-    if (count($names) > 20) {
-        throw new RuntimeException("Máximo de 20 fotos por envio.");
-    }
     $finfo = new finfo(FILEINFO_MIME_TYPE);
     $types = [
         "image/jpeg" => "jpg",
@@ -592,30 +788,96 @@ function save_photos(PDO $db, int $id, string $category): void
         ]);
     }
 }
-function cleanup(PDO $db): int
+function send_overdue_request_alerts(PDO $db): int
 {
-    $removed = 0;
-
-    $approved = $db->query(
-        "SELECT r.id FROM requests r WHERE r.review_status='approved' AND r.approved_at <= datetime('now','-7 days')",
-    )->fetchAll(PDO::FETCH_ASSOC);
-    foreach ($approved as $request) {
-        $photos = $db->prepare(
-            "SELECT stored_name,thumbnail_name FROM photos WHERE request_id=?",
-        );
-        $photos->execute([$request["id"]]);
-        foreach ($photos->fetchAll(PDO::FETCH_ASSOC) as $photo) {
-            @unlink(ROOT . "/storage/uploads/" . $photo["stored_name"]);
-            if ($photo["thumbnail_name"]) {
-                @unlink(ROOT . "/storage/uploads/" . $photo["thumbnail_name"]);
-            }
-        }
-        $delete = $db->prepare("DELETE FROM requests WHERE id=?");
-        $delete->execute([$request["id"]]);
-        $removed++;
+    $alertRules = [
+        "client" => [
+            "type" => "client_overdue",
+            "age" => "-1 day",
+            "description" => "Pedido do cliente pendente há mais de 1 dia",
+        ],
+        "inspection" => [
+            "type" => "inspection_overdue",
+            "age" => "-2 days",
+            "description" => "Checagem pendente há mais de 2 dias",
+        ],
+    ];
+    $admins = get_admins($db);
+    if (!$admins) {
+        error_log("AppCheck overdue alerts: no administrator email is configured.");
     }
 
-    return $removed;
-}
+    $sentCount = 0;
+    $findOverdue = $db->prepare(
+        "SELECT r.id,r.location,r.title,r.type,r.created_at,u.id AS subcontractor_id,u.name AS subcontractor_name,u.email AS subcontractor_email FROM requests r JOIN users u ON u.id=r.subcontractor_id WHERE r.type=? AND r.status='pending' AND r.review_status<>'approved' AND r.created_at<=datetime('now',?)",
+    );
+    $alreadySent = $db->prepare(
+        "SELECT 1 FROM request_alert_deliveries WHERE request_id=? AND alert_type=? AND user_id=?",
+    );
+    $recordDelivery = $db->prepare(
+        "INSERT INTO request_alert_deliveries(request_id,alert_type,user_id) VALUES(?,?,?) ON CONFLICT(request_id,alert_type,user_id) DO NOTHING",
+    );
 
-cleanup($db);
+    foreach ($alertRules as $requestType => $rule) {
+        $findOverdue->execute([$requestType, $rule["age"]]);
+        foreach ($findOverdue->fetchAll(PDO::FETCH_ASSOC) as $request) {
+            $baseUrl = application_base_url();
+            $requestLink = $baseUrl
+                ? $baseUrl . "/request.php?id=" . $request["id"]
+                : "Entre no aplicativo e procure a solicitação #" .
+                    $request["id"] .
+                    ".";
+            $subject = "Alerta: " . $rule["description"] . " — " . $request["location"];
+            $body =
+                "Olá, {name}.\n\n" .
+                "Esta solicitação continua pendente:\n" .
+                "Tipo: " . $rule["description"] . "\n" .
+                "Local: " . $request["location"] . "\n" .
+                "Assunto: " . $request["title"] . "\n" .
+                "Criada em: " . $request["created_at"] . "\n\n" .
+                "Acesse a solicitação: " . $requestLink . "\n";
+            $recipients = [
+                [
+                    "id" => (int) $request["subcontractor_id"],
+                    "name" => $request["subcontractor_name"],
+                    "email" => $request["subcontractor_email"],
+                ],
+                ...array_map(
+                    static fn(array $admin): array => [
+                        "id" => (int) $admin["id"],
+                        "name" => $admin["name"],
+                        "email" => $admin["email"],
+                    ],
+                    $admins,
+                ),
+            ];
+            foreach ($recipients as $recipient) {
+                $alreadySent->execute([
+                    $request["id"],
+                    $rule["type"],
+                    $recipient["id"],
+                ]);
+                if ($alreadySent->fetchColumn()) {
+                    continue;
+                }
+
+                if (
+                    send_application_email(
+                        $recipient["email"],
+                        $subject,
+                        str_replace("{name}", $recipient["name"], $body),
+                    )
+                ) {
+                    $recordDelivery->execute([
+                        $request["id"],
+                        $rule["type"],
+                        $recipient["id"],
+                    ]);
+                    $sentCount++;
+                }
+            }
+        }
+    }
+
+    return $sentCount;
+}

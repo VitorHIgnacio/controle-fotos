@@ -15,6 +15,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             "id" => $u["id"],
             "name" => $u["name"],
             "role" => $u["role"],
+            "session_version" => $u["session_version"],
         ];
         if (!empty($_POST["remember_me"])) {
             if (!empty($_COOKIE["app_remember"])) {
@@ -52,4 +53,4 @@ top("Entrar");
     $error
 ): ?><div class="error"><?= h(
     $error,
-) ?></div><?php endif; ?><form method="post"><input type="hidden" name="csrf" value="<?= csrf() ?>"><label>E-mail<input type="email" name="email" required autocomplete="username"></label><label>Senha<input type="password" name="password" required autocomplete="current-password"></label><label class="remember-option"><input type="checkbox" name="remember_me" value="1"> Manter conectado neste dispositivo por 30 dias</label><button>Entrar</button></form></section><?php bottom(); ?>
+) ?></div><?php endif; ?><form method="post"><input type="hidden" name="csrf" value="<?= csrf() ?>"><label>E-mail<input type="email" name="email" required autocomplete="username"></label><label>Senha<input type="password" name="password" required autocomplete="current-password"></label><label class="remember-option"><input type="checkbox" name="remember_me" value="1"> Manter conectado neste dispositivo por 30 dias</label><button>Entrar</button></form><a class="forgot-link" href="forgot-password.php">Esqueceu sua senha?</a></section><?php bottom(); ?>

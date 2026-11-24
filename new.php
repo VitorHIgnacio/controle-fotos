@@ -44,6 +44,9 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     $subcontractor["name"],
                     $location,
                     $title,
+                    $report,
+                    $type,
+                    user()["name"] ?? "",
                     $id,
                 )
                 : false;
@@ -68,4 +71,4 @@ top("Nova solicitação");
     as $s
 ): ?><option value="<?= $s["id"] ?>"><?= h(
     $s["name"],
-) ?></option><?php endforeach; ?></select></label><label>Categoria<select name="type" required><option value="client">Pedido do cliente (urgente)</option><option value="inspection">Foto de checagem (normal)</option></select></label></div><label>Nome do local (título)<input name="location" required placeholder="Ex.: Burtons Framingham"></label><label>Subtítulo / assunto<input name="title" required placeholder="Ex.: Detalhar piso do banheiro"></label><label>Relatório / descrição<textarea name="report" rows="6" required placeholder="Cole ou escreva a solicitação. Parágrafos e listas serão preservados."></textarea></label><small class="format-hint">Formatação WhatsApp: *negrito*, _itálico_, ~tachado~, linhas começando com • ou - e citações começando com &gt;.</small><label>Fotos de referência (até 20; o subcontrato também poderá visualizar)<input type="file" name="photos[]" accept="image/jpeg,image/png,image/webp" multiple></label><button>Cadastrar solicitação</button></form></section><?php bottom(); ?>
+) ?></option><?php endforeach; ?></select></label><label>Categoria<select name="type" required><option value="client">Pedido do cliente (urgente)</option><option value="inspection">Foto de checagem (normal)</option></select></label></div><label>Nome do local (título)<input name="location" required placeholder="Ex.: Burtons Framingham"></label><label>Subtítulo / assunto<input name="title" required placeholder="Ex.: Detalhar piso do banheiro"></label><label>Relatório / descrição<textarea name="report" rows="6" required placeholder="Cole ou escreva a solicitação. Parágrafos e listas serão preservados."></textarea></label><small class="format-hint">Formatação WhatsApp: *negrito*, _itálico_, ~tachado~, linhas começando com • ou - e citações começando com &gt;.</small><label>Fotos de referência (adicione quantas precisar; o subcontrato também poderá visualizar)<input type="file" name="photos[]" accept="image/jpeg,image/png,image/webp" multiple></label><small class="format-hint">Você pode selecionar mais fotos depois; elas serão adicionadas à lista. Use × na miniatura para remover antes de cadastrar.</small><button>Cadastrar solicitação</button></form></section><?php bottom(); ?>

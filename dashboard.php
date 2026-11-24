@@ -4,6 +4,9 @@ must_login();
 $admin = user()["role"] === "admin";
 $where = [];
 $args = [];
+$showHistory =
+    ($_GET["status"] ?? "") === "done" ||
+    ($_GET["review_status"] ?? "") === "approved";
 if (!$admin) {
     $where[] = "r.subcontractor_id=?";
     $args[] = user()["id"];
@@ -13,6 +16,9 @@ if (!$admin) {
 ) {
     $where[] = "r.subcontractor_id=?";
     $args[] = (int) $_GET["subcontractor"];
+}
+if (!$showHistory) {
+    $where[] = "r.status='pending' AND r.review_status<>'approved'";
 }
 if (in_array($_GET["status"] ?? "", ["pending", "done"], true)) {
     $where[] = "r.status=?";
@@ -130,7 +136,10 @@ $sub["id"]
 <div class="section-title"><h2>Solicitações</h2><span><?= count(
     $rows,
 ) ?> registros</span></div><div class="grid"><?php
- foreach ($rows as $r): ?><a class="request card" href="request.php?id=<?= $r[
+ foreach ($rows as $r): ?><a class="request card<?= $r["review_status"] ===
+"rejected"
+    ? " rejected-request"
+    : "" ?>" href="request.php?id=<?= $r[
     "id"
 ] ?>"><div class="row"><span class="badge <?= $r["status"] === "done"
     ? (($r["review_status"] ?? "pending") === "approved"
@@ -144,15 +153,17 @@ $sub["id"]
         ? "● Reprovada · pendente urgente"
         : ($r["status"] === "done"
             ? "● Aguardando aprovação"
-            : "● Pendente")) ?></span><span class="badge <?= $r["review_status"] === "rejected"
+            : "● Pendente")) ?></span><span class="badge <?= $r[
+    "review_status"
+] === "rejected"
     ? "urgent"
     : ($r["type"] === "client"
-    ? "urgent"
-    : "normal") ?>"><?= $r["review_status"] === "rejected"
+        ? "urgent"
+        : "normal") ?>"><?= $r["review_status"] === "rejected"
     ? "⚠ Corrigir com urgência"
     : ($r["type"] === "client"
-    ? "⚠ Urgente · Cliente"
-    : "Normal · Checagem") ?></span></div><h3><?= h(
+        ? "⚠ Urgente · Cliente"
+        : "Normal · Checagem") ?></span></div><h3><?= h(
     $r["location"],
 ) ?></h3><div class="subtitle"><?= h($r["title"]) ?></div><p><?= h(
     mb_strimwidth($r["report"], 0, 130, "…"),

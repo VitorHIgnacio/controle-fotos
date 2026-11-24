@@ -4,4 +4,5 @@ if (PHP_SAPI !== "cli") {
     exit();
 }
 require __DIR__ . "/includes/bootstrap.php";
-echo "Solicitações aprovadas removidas: " . cleanup($db) . PHP_EOL;
+$sentAlerts = send_overdue_request_alerts($db);
+echo "Alertas de atraso enviados: " . $sentAlerts . PHP_EOL;
