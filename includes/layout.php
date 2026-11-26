@@ -8,6 +8,8 @@ function layout_icon(string $name): string
             '<path d="M3 12a9 9 0 1 0 2.64-6.36L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>',
         "report" =>
             '<path d="M4 19V5"/><path d="M4 19h17"/><path d="m7 15 4-4 3 2 6-7"/><path d="M16 6h4v4"/>',
+        "bell" =>
+            '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/>',
         "new" => '<path d="M12 5v14"/><path d="M5 12h14"/>',
         "team" =>
             '<path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
@@ -30,6 +32,18 @@ function top(string $title): void
 <!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title><?= h(
     $title,
 ) ?> | Controle de Fotos</title><link rel="icon" type="image/png" href="image.png"><link rel="apple-touch-icon" href="image.png"><link rel="stylesheet" href="assets/css/style.css?v=<?= filemtime(__DIR__ . "/../assets/css/style.css") ?>"></head><body class="<?= $u ? "has-sidebar" : "auth-page" ?>">
+  <div class="page-loader" id="page-loader" role="status" aria-live="polite" aria-label="Carregando Controle de Fotos" aria-hidden="true" hidden>
+    <div class="page-loader-card">
+      <div class="page-loader-brand">
+        <span class="page-loader-mark" aria-hidden="true">C</span>
+        <span><strong>CONTROLE</strong><small>FOTOS &amp; SOLICITAÇÕES</small></span>
+      </div>
+      <div class="loader-orbit" aria-hidden="true"><span></span><i></i></div>
+      <p>Preparando seu ambiente</p>
+      <div class="loader-track" aria-hidden="true"><span></span></div>
+      <small class="loader-caption">CARREGANDO SOLICITAÇÕES</small>
+    </div>
+  </div>
 <?php if ($u): ?>
   <header class="mobile-topbar">
     <a class="sidebar-brand mobile-brand" href="dashboard.php" aria-label="Controle de Fotos, início">
@@ -116,6 +130,18 @@ function top(string $title): void
     </aside>
     <main class="app-main">
       <div class="container">
+        <div class="notification-toolbar">
+          <details class="notifications" data-csrf="<?= csrf() ?>">
+            <summary>
+              <?= layout_icon("bell") ?><span>Notificações</span>
+              <span class="notification-dot" hidden><span class="notification-screen-reader">Novas notificações</span></span>
+            </summary>
+            <div class="notification-panel">
+              <p class="notification-feedback" role="status">Carregando notificações…</p>
+              <ul class="notification-list"></ul>
+            </div>
+          </details>
+        </div>
 <?php else: ?>
   <main class="container">
 <?php endif; ?>

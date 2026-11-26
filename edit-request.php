@@ -14,6 +14,7 @@ $subcontractors = $db
         "SELECT id,name,email FROM users WHERE role='subcontractor' ORDER BY name",
     )
     ->fetchAll(PDO::FETCH_ASSOC);
+$savedLocations = get_request_locations($db);
 $photoQuery = $db->prepare(
     "SELECT id,original_name,category FROM photos WHERE request_id=? ORDER BY id",
 );
@@ -235,10 +236,19 @@ top("Editar solicitação");
       </label>
     </div>
     <label>Nome do local (título)
-      <input name="location" required maxlength="200" value="<?= h(
-          $values["location"],
-      ) ?>">
+      <div class="location-autocomplete">
+        <input name="location" aria-autocomplete="list" aria-controls="location-suggestions" aria-expanded="false" aria-describedby="saved-locations-help" required maxlength="200" placeholder="Digite para buscar locais anteriores" value="<?= h(
+            $values["location"],
+        ) ?>">
+        <div class="location-suggestions" id="location-suggestions" role="listbox" hidden></div>
+      </div>
     </label>
+    <datalist id="saved-locations" hidden>
+      <?php foreach ($savedLocations as $savedLocation): ?>
+        <option value="<?= h($savedLocation) ?>"></option>
+      <?php endforeach; ?>
+    </datalist>
+    <small class="format-hint" id="saved-locations-help">Digite o início de um local usado anteriormente. Se houver uma única sugestão, pressione Tab para completar.</small>
     <label>Subtítulo / assunto
       <input name="title" required maxlength="200" value="<?= h(
           $values["title"],

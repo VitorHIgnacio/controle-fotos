@@ -18,7 +18,7 @@ if (!$admin) {
     $args[] = (int) $_GET["subcontractor"];
 }
 if (!$showHistory) {
-    $where[] = "r.status='pending' AND r.review_status<>'approved'";
+    $where[] = "r.review_status<>'approved'";
 }
 if (in_array($_GET["status"] ?? "", ["pending", "done"], true)) {
     $where[] = "r.status=?";
@@ -102,7 +102,7 @@ $sub["id"]
     "") ===
 "done"
     ? "selected"
-    : "" ?>>Concluídas</option></select></label><label>Revisão<select name="review_status"><option value="">Todas</option><option value="pending" <?= ($_GET[
+    : "" ?>>Correções enviadas</option></select></label><label>Revisão<select name="review_status"><option value="">Todas</option><option value="pending" <?= ($_GET[
     "review_status"
 ] ??
     "") ===

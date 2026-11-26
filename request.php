@@ -89,13 +89,16 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     "Envie as fotos do depois para concluir a solicitação.",
                 );
             }
-            save_photos($db, $id, "execution");
             $s = $db->prepare(
-                "UPDATE requests SET status='done',completion_note=?,completed_at=datetime('now'),review_status='pending',review_note=NULL,approved_at=NULL,approved_by_name=NULL,rejected_by_name=NULL WHERE id=?",
+                "UPDATE requests SET status='done',completion_note=?,completed_at=datetime('now'),review_status='pending',review_note=NULL,approved_at=NULL,approved_by_name=NULL,rejected_by_name=NULL WHERE id=? AND subcontractor_id=? AND status='pending' AND review_status<>'approved'",
             );
             $db->beginTransaction();
             try {
-                $s->execute([$note, $id]);
+                $s->execute([$note, $id, user()["id"]]);
+                if ($s->rowCount() !== 1) {
+                    throw new RuntimeException("A solicitação foi atualizada. Recarregue a página e tente novamente.");
+                }
+                save_photos($db, $id, "execution");
                 record_request_activity($db, $r, "completed", user()["name"]);
                 $db->commit();
             } catch (Throwable $exception) {
@@ -118,7 +121,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 );
             }
             flash(
-                "Solicitação concluída. O administrador foi avisado por e-mail.",
+                "Correção enviada. Aguardando aprovação.",
             );
             redirect("request.php?id=" . $id);
         }
@@ -128,13 +131,20 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             ($r["review_status"] ?? "pending") === "approved"
         ) {
             $s = $db->prepare(
-                "UPDATE requests SET status='pending',completed_at=NULL,completion_note=NULL,review_status='pending',review_note=NULL,approved_at=NULL,approved_by_name=NULL,rejected_by_name=NULL WHERE id=?",
+                "UPDATE requests SET status='pending',completed_at=NULL,completion_note=NULL,review_status='pending',review_note=NULL,approved_at=NULL,approved_by_name=NULL,rejected_by_name=NULL WHERE id=? AND review_status='approved'",
             );
             $s->execute([$id]);
+            if ($s->rowCount() !== 1) {
+                throw new RuntimeException(
+                    "A solicitação já foi atualizada. Recarregue a página e tente novamente.",
+                );
+            }
             $db->prepare(
                 "DELETE FROM request_alert_deliveries WHERE request_id=?",
             )->execute([$id]);
-            flash("Solicitação reaberta.");
+            flash(
+                "Solicitação reaberta para correção. O subcontrato pode enviar a conclusão e as fotos novamente.",
+            );
             redirect("request.php?id=" . $id);
         }
         if (
@@ -251,7 +261,7 @@ $messages = $messageQuery->fetchAll(PDO::FETCH_ASSOC);
 $reviewStatus = $r["review_status"] ?? "pending";
 $reviewLabel =
     [
-        "pending" => "● Aguardando revisão",
+        "pending" => $r["status"] === "done" ? "● Aguardando aprovação" : "● Pendente",
         "approved" => "● Aprovada",
         "rejected" => "● Reprovada · pendente urgente",
     ][$reviewStatus] ?? "● Aguardando revisão";
@@ -328,10 +338,10 @@ top("Solicitação");
     </div>
 
     <?php if ($r["status"] === "done"): ?>
-      <div class="success">
+      <div class="<?= $reviewStatus === "approved" ? "success" : "notice" ?>">
         <strong><?= $reviewStatus === "approved"
             ? "✓ Solicitação aprovada"
-            : "✓ Concluída - aguardando aprovação" ?></strong>
+            : "Aguardando aprovação" ?></strong>
         <div class="formatted-copy"><?= format_message_text(
             $r["completion_note"],
         ) ?></div>
@@ -389,7 +399,7 @@ top("Solicitação");
       <form method="post">
         <input type="hidden" name="csrf" value="<?= csrf() ?>">
         <input type="hidden" name="action" value="reopen">
-        <button class="secondary">Reabrir solicitação</button>
+        <button class="secondary" type="submit" onclick="return confirm('Reabrir esta solicitação aprovada para correção? A descrição da conclusão será limpa e o subcontrato poderá enviar a correção novamente.');">Reabrir para correção</button>
       </form>
     <?php else: ?>
     <form method="post" class="review-action-buttons">
@@ -398,7 +408,7 @@ top("Solicitação");
         <textarea name="review_note" rows="3" required></textarea>
       </label>
       <div class="review-decision-buttons">
-        <button type="submit" name="action" value="approve" onclick="return confirm('Aprovar esta solicitação? Ela ficará disponível no histórico.');">✓ Aprovar solicitação</button>
+        <button type="submit" name="action" value="approve" formnovalidate onclick="return confirm('Aprovar esta solicitação? Ela ficará disponível no histórico.');">✓ Aprovar solicitação</button>
         <button class="danger" type="submit" name="action" value="reject">✕ Reprovar solicitação</button>
       </div>
     </form>

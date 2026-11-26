@@ -132,6 +132,7 @@ if (!in_array("rejected_by_name", $requestColumnNames, true)) {
 $db->exec(
     "UPDATE requests SET review_status='pending' WHERE status='done' AND review_status='pending'",
 );
+require __DIR__ . "/notification-schema.php";
 $requestActivityExists = (bool) $db
     ->query(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_activity'",
@@ -278,6 +279,14 @@ function can_access(array $r): bool
 {
     return user()["role"] === "admin" ||
         (int) $r["subcontractor_id"] === (int) user()["id"];
+}
+function get_request_locations(PDO $db): array
+{
+    return $db
+        ->query(
+            "SELECT DISTINCT location FROM requests ORDER BY location COLLATE NOCASE",
+        )
+        ->fetchAll(PDO::FETCH_COLUMN);
 }
 function record_request_activity(
     PDO $db,
